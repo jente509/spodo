@@ -7,7 +7,6 @@ __pycache__/
 build/
 develop-eggs/
 dist/
-downloads/
 eggs/
 .eggs/
 lib/
@@ -20,31 +19,44 @@ wheels/
 .installed.cfg
 *.egg
 
+# Testing, Linting & Coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
 # Virtual Environment
 venv/
 env/
 ENV/
 .venv/
 
-# Environment Variables & Secrets (NEVER COMMIT)
+# Environment Variables, Tokens & Secrets (NEVER COMMIT)
 .env
 .env.local
 .env.*.local
 .cache
 .cache-*
+.spotify_cache*
 
 # Extracted & Exported Cookies
 cookies.txt
 youtube_cookies.txt
 *cookies*.txt
 
-# Media & Audio Downloads
+# Media, Audio Downloads & Partial Transfers
 *.mp3
 *.m4a
 *.flac
+*.ogg
 *.opus
 *.wav
 *.webm
+*.part
+*.ytdl
+*.tmp
 Downloads/
 downloads/
 music/
@@ -52,6 +64,10 @@ music/
 # Spodo & Legacy Application Cache & Binaries
 .spodo/
 .spooty/
+
+# Logs
+*.log
+spodo.log*
 
 # IDE & OS Files
 .vscode/
@@ -61,4 +77,3 @@ music/
 .DS_Store
 Thumbs.db
 desktop.ini
-*.log
