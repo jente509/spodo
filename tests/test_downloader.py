@@ -1356,10 +1356,44 @@ class TestTrackInspectionAndAtomicUpgrade:
         assert scanned[6]["path"].name == "Artist - Both.flac"
         assert scanned[6]["upgradeable"] is False
 
-        # Edge cases: empty inputs or missing directory return {}
+        # Edge cases: empty inputs, missing music_dir, or scan_all_subfolders=False return {}
         assert scan_local_tracks([], str(tmp_path)) == {}
         assert scan_local_tracks(tracks, "   ") == {}
-        assert scan_local_tracks(tracks, str(tmp_path), folder_name="No Such Folder") == {}
+        assert scan_local_tracks(tracks, str(tmp_path / "does_not_exist")) == {}
+        assert (
+            scan_local_tracks(
+                tracks,
+                str(tmp_path),
+                folder_name="No Such Folder",
+                scan_all_subfolders=False,
+            )
+            == {}
+        )
+
+        # Default scan_all_subfolders=True discovers matches in sibling folders inside music_dir
+        cross_folder = scan_local_tracks(
+            tracks,
+            str(tmp_path),
+            folder_name="No Such Folder",
+            output_format="flac",
+            bitrate="320k",
+        )
+        assert set(cross_folder.keys()) == {0, 1, 2, 4, 5, 6}
+        assert cross_folder[0]["in_target_folder"] is False
+        assert cross_folder[0]["relative_folder"] == "Audiophile Mix"
+        assert scanned[0]["in_target_folder"] is True
+
+        # Track-number prefix matching (e.g. '03 - Artist - Numbered.mp3' matches 'Artist - Numbered')
+        (playlist_dir / "03 - Artist - Numbered.mp3").write_bytes(b"\x00" * 4096)
+        numbered = scan_local_tracks(
+            [{"id": "t_num", "artists": "Artist", "name": "Numbered"}],
+            str(tmp_path),
+            folder_name="No Such Folder",
+            output_format="mp3",
+            bitrate="320k",
+        )
+        assert 0 in numbered
+        assert numbered[0]["path"].name == "03 - Artist - Numbered.mp3"
 
     def test_atomic_same_format_upgrade_succeeds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

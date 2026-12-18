@@ -728,6 +728,18 @@ def is_track_upgradeable(
     return False, "Up to date"
 
 
+_TRACK_NUM_PREFIX_RE = re.compile(r"^\d{1,3}\s*[-._]\s*")
+
+
+def _index_audio_file(by_stem: dict[str, list[Path]], entry_path: Path) -> None:
+    """Index an audio file under its stem and optional track-number-stripped stem."""
+    stem_key = entry_path.stem.casefold()
+    by_stem.setdefault(stem_key, []).append(entry_path)
+    stripped = _TRACK_NUM_PREFIX_RE.sub("", entry_path.stem).strip().casefold()
+    if stripped and stripped != stem_key:
+        by_stem.setdefault(stripped, []).append(entry_path)
+
+
 def scan_local_tracks(
     tracks: list[dict[str, Any]],
     music_dir: str,
@@ -736,40 +748,80 @@ def scan_local_tracks(
     bitrate: str = "320k",
     filename_template: str = DEFAULT_FILENAME_TEMPLATE,
     create_subfolder: bool = True,
+    *,
+    scan_all_subfolders: bool = True,
 ) -> dict[int, dict[str, Any]]:
     """
-    Scan the target output directory once with os.scandir() across all supported
-    audio extensions, inspect matched tracks, and determine upgrade eligibility.
+    Scan the target output directory — and optionally all subfolders inside
+    ``music_dir`` — across all supported audio extensions, inspect matched tracks,
+    and determine upgrade eligibility.
+
+    Exact matches inside the target output folder take priority over matches found
+    in sibling/other subfolders of ``music_dir``.
     Returns a mapping of original track index -> inspection dict with
-    'upgradeable' and 'reason' fields.
+    'upgradeable', 'reason', 'in_target_folder', and 'relative_folder' fields.
     """
     if not tracks or not isinstance(music_dir, str) or not music_dir.strip():
         return {}
 
+    music_root = Path(music_dir)
     output_dir = _resolve_output_dir(music_dir, folder_name, create_subfolder)
-    if output_dir is None or not output_dir.is_dir():
+    target_exists = output_dir is not None and output_dir.is_dir()
+    root_exists = music_root.is_dir()
+
+    if not target_exists and not (scan_all_subfolders and root_exists):
         return {}
 
-    by_stem: dict[str, list[Path]] = {}
-    try:
-        with os.scandir(output_dir) as entries:
-            for entry in entries:
-                try:
-                    if not entry.is_file():
-                        continue
-                    if ".spodo_upgrade_bak." in entry.name:
-                        continue
-                    entry_path = Path(entry.path)
-                    if entry_path.suffix.lower() not in AUDIO_EXTENSIONS:
-                        continue
-                    stem_key = entry_path.stem.casefold()
-                    by_stem.setdefault(stem_key, []).append(entry_path)
-                except OSError:
-                    continue
-    except OSError:
-        return {}
+    target_by_stem: dict[str, list[Path]] = {}
+    library_by_stem: dict[str, list[Path]] = {}
 
-    if not by_stem:
+    if target_exists and output_dir is not None:
+        try:
+            with os.scandir(output_dir) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_file():
+                            continue
+                        if ".spodo_upgrade_bak." in entry.name:
+                            continue
+                        entry_path = Path(entry.path)
+                        if entry_path.suffix.lower() not in AUDIO_EXTENSIONS:
+                            continue
+                        _index_audio_file(target_by_stem, entry_path)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+    if scan_all_subfolders and root_exists:
+        resolved_target: Path | None = None
+        if target_exists and output_dir is not None:
+            try:
+                resolved_target = output_dir.resolve()
+            except OSError:
+                resolved_target = output_dir
+        try:
+            for dirpath, dirnames, filenames in os.walk(music_root):
+                # Skip hidden directories (e.g. .git, .spodo)
+                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                cur_dir = Path(dirpath)
+                if resolved_target is not None:
+                    try:
+                        if cur_dir.resolve() == resolved_target:
+                            continue
+                    except OSError:
+                        pass
+                for fname in filenames:
+                    if ".spodo_upgrade_bak." in fname:
+                        continue
+                    ext = os.path.splitext(fname)[1].lower()
+                    if ext not in AUDIO_EXTENSIONS:
+                        continue
+                    _index_audio_file(library_by_stem, cur_dir / fname)
+        except OSError:
+            pass
+
+    if not target_by_stem and not library_by_stem:
         return {}
 
     target_fmt = (output_format or "mp3").strip().lower().lstrip(".") or "mp3"
@@ -817,15 +869,43 @@ def scan_local_tracks(
                     unique_name = candidate
                     break
 
-        matches = by_stem.get(unique_name.casefold())
+        candidate_keys = [unique_name.casefold()]
+        if filename_template != DEFAULT_FILENAME_TEMPLATE:
+            canonical = render_filename_template(trk, DEFAULT_FILENAME_TEMPLATE).casefold()
+            if canonical and canonical not in candidate_keys:
+                candidate_keys.append(canonical)
+
+        matches: list[Path] | None = None
+        in_target_folder = False
+        for ckey in candidate_keys:
+            found = target_by_stem.get(ckey)
+            if found:
+                matches = found
+                in_target_folder = True
+                break
+        if not matches and library_by_stem:
+            for ckey in candidate_keys:
+                found = library_by_stem.get(ckey)
+                if found:
+                    matches = found
+                    in_target_folder = False
+                    break
+
         if matches:
             chosen_path = max(matches, key=_candidate_priority)
             info = inspect_audio_file(chosen_path)
             upgradeable, reason = is_track_upgradeable(info, target_fmt, bitrate)
+            try:
+                rel_parent = chosen_path.parent.relative_to(music_root)
+                rel_folder = "" if str(rel_parent) == "." else str(rel_parent)
+            except ValueError:
+                rel_folder = chosen_path.parent.name
             entry_info: dict[str, Any] = {
                 **info,
                 "upgradeable": upgradeable,
                 "reason": reason,
+                "in_target_folder": in_target_folder,
+                "relative_folder": rel_folder,
             }
             results[orig_idx] = entry_info
             if tid:

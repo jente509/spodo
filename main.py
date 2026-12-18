@@ -2450,7 +2450,8 @@ class TrackDetailsDialog(BaseModalDialog):
             detected_name = ""
             if isinstance(raw_local_path, (str, Path)) and str(raw_local_path).strip():
                 local_path = Path(raw_local_path)
-                detected_name = local_path.name
+                rel_folder = str(local_info.get("relative_folder") or "").strip()
+                detected_name = f"{rel_folder}/{local_path.name}" if rel_folder else local_path.name
             if badge and detected_name:
                 detected_display = f"{badge}  •  {truncate_middle(detected_name, 42)}"
             elif badge:
